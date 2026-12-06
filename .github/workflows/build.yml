@@ -1,0 +1,114 @@
+name: Build Raygun AutoTune V2
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  PRODUCT: Raygun AutoTune V2
+
+jobs:
+  macos:
+    name: macOS (Universal AU + VST3)
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: cmake -B build -G Xcode -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DCMAKE_OSX_DEPLOYMENT_TARGET=10.13
+
+      - name: Build plug-ins and tests
+        run: cmake --build build --config Release --target RaygunMK1AutoTune_AU RaygunMK1AutoTune_VST3 RaygunDspTests -- -quiet
+
+      - name: Run DSP tests
+        run: ./build/RaygunDspTests_artefacts/Release/RaygunDspTests
+
+      - name: Package
+        run: |
+          set -e
+          OUT="dist/$PRODUCT - macOS"
+          mkdir -p "$OUT"
+          cp -R "build/RaygunMK1AutoTune_artefacts/Release/AU/$PRODUCT.component" "$OUT/"
+          cp -R "build/RaygunMK1AutoTune_artefacts/Release/VST3/$PRODUCT.vst3" "$OUT/"
+          # Ad-hoc signature so Apple Silicon will load the plug-in (not notarised).
+          codesign --force --deep --sign - "$OUT/$PRODUCT.component"
+          codesign --force --deep --sign - "$OUT/$PRODUCT.vst3"
+          cp "packaging/macos/Install $PRODUCT.command" "$OUT/"
+          chmod +x "$OUT/Install $PRODUCT.command"
+          cp packaging/macos/README.txt "$OUT/"
+          cd dist && ditto -c -k --sequesterRsrc --keepParent "$PRODUCT - macOS" "Raygun-AutoTune-V2-macOS.zip"
+
+      - name: Validate Audio Unit
+        run: |
+          mkdir -p ~/Library/Audio/Plug-Ins/Components
+          cp -R "dist/$PRODUCT - macOS/$PRODUCT.component" ~/Library/Audio/Plug-Ins/Components/
+          killall -9 AudioComponentRegistrar || true
+          sleep 2
+          auval -v aumf Rmk1 Rygn
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Raygun-AutoTune-V2-macOS
+          path: dist/Raygun-AutoTune-V2-macOS.zip
+
+  windows:
+    name: Windows (64-bit VST3)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: cmake -B build -G "Visual Studio 17 2022" -A x64
+
+      - name: Build plug-in and tests
+        run: cmake --build build --config Release --target RaygunMK1AutoTune_VST3 RaygunDspTests
+
+      - name: Run DSP tests
+        run: .\build\RaygunDspTests_artefacts\Release\RaygunDspTests.exe
+
+      - name: Package
+        shell: pwsh
+        run: |
+          $out = "dist/$env:PRODUCT - Windows"
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          Copy-Item -Recurse "build/RaygunMK1AutoTune_artefacts/Release/VST3/$env:PRODUCT.vst3" "$out/"
+          Copy-Item "packaging/windows/Install $env:PRODUCT.bat" "$out/"
+          Copy-Item "packaging/windows/README.txt" "$out/"
+          Compress-Archive -Path $out -DestinationPath "dist/Raygun-AutoTune-V2-Windows.zip"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Raygun-AutoTune-V2-Windows
+          path: dist/Raygun-AutoTune-V2-Windows.zip
+
+  release:
+    name: Publish downloads
+    needs: [ macos, windows ]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Publish release "Raygun AutoTune V2"
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v2.0.0
+          name: Raygun AutoTune V2
+          make_latest: true
+          body: |
+            Ready-to-install builds of **Raygun AutoTune V2**.
+
+            - **Raygun-AutoTune-V2-macOS.zip**: Audio Unit + VST3, Apple Silicon and Intel. Unzip, right-click "Install Raygun AutoTune V2.command" > Open.
+            - **Raygun-AutoTune-V2-Windows.zip**: 64-bit VST3. Unzip, double-click "Install Raygun AutoTune V2.bat".
+
+            Then rescan plug-ins in your DAW. Full instructions are in the README.txt inside each zip.
+          files: |
+            dist/Raygun-AutoTune-V2-macOS.zip
+            dist/Raygun-AutoTune-V2-Windows.zip
