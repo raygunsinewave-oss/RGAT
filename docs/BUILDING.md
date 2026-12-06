@@ -96,7 +96,7 @@ Run these in a **Developer PowerShell for VS 2022**:
 1. Generate the solution:
 
    ```bash
-   cmake -B build-vs -G "Visual Studio 17 2022" -A x64
+   cmake -B build-vs -A x64
    ```
 
 2. Build:
